@@ -101,6 +101,33 @@ def ensure_wg(api, name, port, log):
             return i["public-key"]
 
 
+def trust_tunnel(api, ifname, udp_port, log):
+    """Let a tunnel through the RouterOS default firewall (real hEX; CHR has none).
+
+    The defconf input chain drops everything not from the LAN interface list, which
+    would block the controller's API and check-gateway pings arriving over WireGuard,
+    and new inbound P2P handshakes on the WAN. No-op on routers without defconf.
+    """
+    if not any(l.get("name") == "LAN" for l in api.path("interface", "list")):
+        return
+    ensure(api, ("interface", "list", "member"), {"list": "LAN", "interface": ifname}, {}, log)
+    if udp_port is None:
+        return
+    rules = api.path("ip", "firewall", "filter")
+    if any(r.get("chain") == "input" and r.get("protocol") == "udp"
+           and str(r.get("dst-port")) == str(udp_port) and r.get("action") == "accept" for r in rules):
+        return
+    drop = [r for r in rules if "not coming from LAN" in (r.get("comment") or "")]
+    rule = {"chain": "input", "protocol": "udp", "dst-port": str(udp_port),
+            "action": "accept", "comment": TAG}
+    if drop:
+        rule["place-before"] = drop[0][".id"]
+    global CHANGES
+    rules.add(**rule)
+    CHANGES += 1
+    log(f"+ /ip/firewall/filter input accept udp {udp_port}")
+
+
 def logger(name):
     return lambda msg: print(f"[{name}] {msg}")
 
@@ -218,6 +245,7 @@ def setup_p2p(cfg, conns, site_key, wait=30):
         api, log = conns[s], logger(s)
         key[s] = ensure_wg(api, ifname, port, log)
         ensure(api, ("ip", "address"), {"address": f'{net}.{sc["id"]}/24', "interface": ifname}, {}, log)
+        trust_tunnel(api, ifname, port, log)
 
     before = CHANGES
     P2P_PEERS.clear()
@@ -278,6 +306,7 @@ def apply(cfg):
             site_key[(s, r)] = ensure_wg(api, rc["site_if"], rc["site_port"], log)
             ensure(api, ("ip", "address"),
                    {"address": f'{rc["net"]}.{sc["id"]}/24', "interface": rc["site_if"]}, {}, log)
+            trust_tunnel(api, rc["site_if"], None, log)
 
     # Phase 2: relays know every site and route to its LAN.
     for r, rc in relays.items():

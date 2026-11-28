@@ -43,6 +43,8 @@ def relay_public_key(api):
 def enroll(req):
     with LOCK:
         cfg = load_cfg()
+        cfg["sites"] = cfg.get("sites") or {}
+        cfg["invites"] = cfg.get("invites") or []
         token = req.get("token")
         if token not in (cfg.get("invites") or []):
             return 403, {"error": "invalid or already used invite"}
@@ -53,7 +55,7 @@ def enroll(req):
         if not name or name in cfg["sites"]:
             return 400, {"error": f"name missing or already used: {name}"}
 
-        new_id = max(s["id"] for s in cfg["sites"].values()) + 1
+        new_id = max((s["id"] for s in cfg["sites"].values()), default=10) + 1
         lan = f"10.10.{new_id - 10}.0/24"
         print(f"[enroll] {name}: id {new_id}, LAN {lan}")
 

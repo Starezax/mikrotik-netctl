@@ -87,6 +87,11 @@ def main():
 
     print("3/5 creating WireGuard interfaces (keys are generated on the router)")
     keys = {r: ensure_wg(api, rc["site_if"], rc["site_port"]) for r, rc in info["relays"].items()}
+    # A real hEX has the default firewall: input is dropped unless it comes from the LAN
+    # interface list. Trust the relay tunnels, or the controller's API calls never arrive.
+    if any(l.get("name") == "LAN" for l in api.path("interface", "list")):
+        for rc in info["relays"].values():
+            ensure(api, ("interface", "list", "member"), {"list": "LAN", "interface": rc["site_if"]}, {})
 
     print("4/5 registering with the controller")
     res = http("POST", a.controller + "/enroll", {"token": a.token, "name": a.name, "keys": keys})
