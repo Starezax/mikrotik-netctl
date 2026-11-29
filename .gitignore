@@ -1,1 +1,3 @@
 metrics.json
+__pycache__/
+network.yaml.tmp
