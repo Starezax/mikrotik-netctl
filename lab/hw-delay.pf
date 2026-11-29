@@ -1,0 +1,15 @@
+# macOS pf ruleset for the hardware lab: +40 ms on the way to RELAY1.
+# It is /etc/pf.conf plus one dummynet line. Load it with:
+#   sudo dnctl pipe 1 config delay 40
+#   sudo pfctl -f lab/hw-delay.pf
+#   sudo pfctl -E
+# Undo:
+#   sudo pfctl -f /etc/pf.conf
+#   sudo dnctl -q flush
+scrub-anchor "com.apple/*"
+nat-anchor "com.apple/*"
+rdr-anchor "com.apple/*"
+dummynet-anchor "com.apple/*"
+dummynet out quick on bridge100 proto udp from any to 172.16.100.102 pipe 1
+anchor "com.apple/*"
+load anchor "com.apple" from "/etc/pf.anchors/com.apple"
