@@ -215,5 +215,9 @@ Enrollment creates a job `enroll NAME` too, so the GUI can show a new router joi
 `handshake_s` is seconds since the last handshake (`null` = never). A router that can't be reached has
 `"reachable": false` and the reason in `"error"`. The request doesn't fail.
 
+Real responses from the hardware lab (3 sites, 2 relays, B ↔ C via relay) are in `lab/api-samples/`.
+Build the GUI against them without any routers: serve that folder with `python3 -m http.server`, or
+load the files as mocks.
+
 Don't run `netctl.py apply/optimize/watch` in a terminal while the server is up. They would bypass its
 lock. Use the API, or start the server with `--optimize-every 60`.
