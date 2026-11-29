@@ -5,6 +5,7 @@ Reads the desired state from network.yaml and brings every relay and site router
 to that state through the RouterOS API.
 
   python3 netctl.py status     show tunnels, delays and active routes
+  python3 netctl.py status --json   the same as JSON (for scripts and the GUI)
   python3 netctl.py apply      configure everything (safe to run again and again)
   python3 netctl.py optimize   measure delays, pick the fastest relay for every pair of sites, apply
   python3 netctl.py watch [s]  run optimize every s seconds (default 60)
@@ -17,6 +18,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 from librouteros import connect
@@ -25,13 +27,21 @@ TAG = "netctl"
 CHANGES = 0
 METRICS = "metrics.json"   # last measured delays and chosen relays
 HYSTERESIS = (1.2, 5.0)    # switch only if the new relay is >20% and >5 ms better
+OUT = print                # where progress messages go; the controller server sends them to a job log
+
+
+def say(msg=""):
+    OUT(msg)
 
 
 # ---------- helpers ----------
 
 def load(path="network.yaml"):
     with open(path) as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f)
+    cfg["sites"] = cfg.get("sites") or {}       # an empty network is valid
+    cfg["invites"] = cfg.get("invites") or []
+    return cfg
 
 
 def api_connect(name, hosts, cfg):
@@ -129,19 +139,45 @@ def trust_tunnel(api, ifname, udp_port, log):
 
 
 def logger(name):
-    return lambda msg: print(f"[{name}] {msg}")
+    return lambda msg: say(f"[{name}] {msg}")
+
+
+def try_connect_all(cfg):
+    """Connect to every router in parallel; unreachable ones are reported, not raised.
+
+    Returns (connections, address used for each, error for each unreachable router).
+    """
+    relays, sites = cfg["relays"], cfg["sites"]
+    targets = {r: [rc["mgmt"]] for r, rc in relays.items()}
+    for s, sc in sites.items():
+        # a site is reachable through any relay: try them in order
+        targets[s] = [f'{rc["net"]}.{sc["id"]}' for rc in relays.values()]
+
+    def one(name):
+        try:
+            return api_connect(name, targets[name], cfg), None
+        except RuntimeError as e:
+            return None, str(e)
+
+    conns, via, errors = {}, {}, {}
+    with ThreadPoolExecutor(max_workers=max(1, len(targets))) as pool:
+        for name, (ok, err) in zip(targets, pool.map(one, targets)):
+            if ok:
+                conns[name], via[name] = ok
+            else:
+                errors[name] = err
+    return conns, via, errors
 
 
 def connect_all(cfg):
-    relays, sites = cfg["relays"], cfg["sites"]
-    conns = {}
-    for r, rc in relays.items():
-        conns[r], _ = api_connect(r, [rc["mgmt"]], cfg)
-    for s, sc in sites.items():
-        # a site is reachable through any relay: try them in order
-        hosts = [f'{rc["net"]}.{sc["id"]}' for rc in relays.values()]
-        conns[s], via = api_connect(s, hosts, cfg)
-        print(f"[{s}] connected via {via}")
+    """Connect to every router, or raise if any of them is unreachable."""
+    conns, via, errors = try_connect_all(cfg)
+    if errors:
+        for api in conns.values():
+            api.close()
+        raise RuntimeError("; ".join(errors.values()))
+    for s in cfg["sites"]:
+        say(f"[{s}] connected via {via[s]}")
     return conns
 
 
@@ -219,7 +255,7 @@ def public_addresses(cfg, conns, site_key):
             if ip:
                 out[s] = ip
                 if str(port) != str(rc["site_port"]):
-                    print(f"[{s}] note: its NAT changed port {rc['site_port']} -> {port}; P2P may not work")
+                    say(f"[{s}] note: its NAT changed port {rc['site_port']} -> {port}; P2P may not work")
                 break
     return out
 
@@ -277,7 +313,7 @@ def setup_p2p(cfg, conns, site_key, wait=30):
 
     direct = check()
     if CHANGES > before and not all(direct.values()):
-        print(f"\nWaiting up to {wait} s for the new direct tunnels to handshake...")
+        say(f"\nWaiting up to {wait} s for the new direct tunnels to handshake...")
         for _ in range(wait // 5):
             time.sleep(5)
             direct = check()
@@ -289,6 +325,9 @@ def setup_p2p(cfg, conns, site_key, wait=30):
 # ---------- commands ----------
 
 def apply(cfg):
+    """Make every router match network.yaml. Returns {"changes": n, "p2p": {"A|B": direct?}}."""
+    global CHANGES
+    CHANGES = 0
     relays, sites = cfg["relays"], cfg["sites"]
     conns = connect_all(cfg)
     relay_key, site_key = {}, {}
@@ -360,33 +399,37 @@ def apply(cfg):
               lambda i: (i.get("dst-address"), i.get("gateway")), log)
 
     if p2p.get("enabled"):
-        print("\nP2P between sites:")
+        say("\nP2P between sites:")
         names = list(sites)
         for a_i, a in enumerate(names):
             for b in names[a_i + 1:]:
-                print(f"  {a} <-> {b}: " + ("direct" if direct.get(pair(a, b)) else "via relay (no handshake)"))
+                say(f"  {a} <-> {b}: " + ("direct" if direct.get(pair(a, b)) else "via relay (no handshake)"))
 
     for api in conns.values():
         api.close()
-    print(f"Done: {CHANGES} change(s)." if CHANGES else "Done: everything already matches network.yaml.")
+    say(f"Done: {CHANGES} change(s)." if CHANGES else "Done: everything already matches network.yaml.")
+    return {"changes": CHANGES, "p2p": direct}
 
 
 def optimize(cfg):
-    """Measure RTT from every site to every relay, choose a relay per pair of sites, apply."""
+    """Measure RTT from every site to every relay, choose a relay per pair of sites, apply.
+
+    Returns {"rtt": {site: {relay: ms}}, "pairs": [...], "changes": n, "p2p": {...}}.
+    """
     relays, sites = cfg["relays"], cfg["sites"]
     conns = connect_all(cfg)
     rtt = {}
-    print("\nRTT from each site to each relay (ms):")
-    print("  " + " " * 8 + "".join(f"{r:>10}" for r in relays))
+    say("\nRTT from each site to each relay (ms):")
+    say("  " + " " * 8 + "".join(f"{r:>10}" for r in relays))
     for s in sites:
         rtt[s] = {r: ping(conns[s], f'{rc["net"]}.1') for r, rc in relays.items()}
-        print(f"  {s:8}" + "".join(f"{('-' if v is None else v):>10}" for v in rtt[s].values()))
+        say(f"  {s:8}" + "".join(f"{('-' if v is None else v):>10}" for v in rtt[s].values()))
     for api in conns.values():
         api.close()
 
     old = load_metrics().get("choice", {})
-    choice = {}
-    print("\nRelay for each pair of sites:")
+    choice, pairs = {}, []
+    say("\nRelay for each pair of sites:")
     names = list(sites)
     for i, a in enumerate(names):
         for b in names[i + 1:]:
@@ -400,65 +443,139 @@ def optimize(cfg):
             note = "" if prev in (None, choice[pair(a, b)]) else f"  (was {prev})"
             if keep:
                 note = f"  (kept {prev}: not enough better)"
-            print(f"  {a} <-> {b}: {detail} -> {choice[pair(a, b)]}{note}")
+            say(f"  {a} <-> {b}: {detail} -> {choice[pair(a, b)]}{note}")
+            pairs.append({"a": a, "b": b, "relay": choice[pair(a, b)], "was": prev, "kept": keep,
+                          "cost": {r: (None if c == float("inf") else round(c, 1)) for r, c in costs.items()}})
 
     save_metrics({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "rtt": rtt, "choice": choice})
-    print()
-    apply(cfg)
+    say()
+    return {"rtt": rtt, "pairs": pairs, **apply(cfg)}
 
 
 def watch(cfg, every=60):
-    global CHANGES
     while True:
-        print(f"\n===== {time.strftime('%H:%M:%S')} =====")
+        say(f"\n===== {time.strftime('%H:%M:%S')} =====")
         try:
-            CHANGES = 0
             optimize(load())
         except Exception as e:
-            print(f"ERROR: {e}")
+            say(f"ERROR: {e}")
         time.sleep(every)
 
 
+def collect_status(cfg):
+    """Live state of the whole network as plain data: what `status` prints, for the GUI.
+
+    Unreachable routers do not raise: they come back with "reachable": false and an "error".
+    """
+    relays, sites = cfg["relays"], cfg["sites"]
+    p2p = cfg.get("p2p") or {}
+    p2p_if = p2p.get("interface") if p2p.get("enabled") else None
+    conns, via, errors = try_connect_all(cfg)
+    lan_site = {sc["lan"]: s for s, sc in sites.items()}
+    tunnel_site = {f'{rc["net"]}.{sc["id"]}': s for rc in relays.values() for s, sc in sites.items()}
+    tunnel_site.update({f'{p2p.get("net")}.{sc["id"]}': s for s, sc in sites.items()})
+
+    def peer(p):
+        allowed = p.get("allowed-address") or ""
+        owner = next((tunnel_site[a.split("/")[0]] for a in allowed.split(",")
+                      if a.split("/")[0] in tunnel_site), None)
+        return {"interface": p.get("interface"), "site": owner, "allowed": allowed,
+                "endpoint": p.get("current-endpoint-address") or None,
+                "endpoint_port": p.get("current-endpoint-port"),
+                "handshake_s": handshake_age(p), "rx": p.get("rx"), "tx": p.get("tx")}
+
+    def path_of(gateway):
+        if p2p_if and str(gateway).startswith(f'{p2p["net"]}.'):
+            return "direct"
+        return next((r for r, rc in relays.items() if gateway == f'{rc["net"]}.1'), "other")
+
+    out = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "relays": {}, "sites": {}, "pairs": [],
+           "metrics": load_metrics()}
+    for r, rc in relays.items():
+        e = out["relays"][r] = {"public": rc["public"], "reachable": r in conns,
+                                "via": via.get(r), "error": errors.get(r), "peers": []}
+        if r in conns:
+            e["peers"] = [peer(p) for p in conns[r].path("interface", "wireguard", "peers")]
+
+    for s, sc in sites.items():
+        e = out["sites"][s] = {"id": sc["id"], "lan": sc["lan"], "reachable": s in conns,
+                               "via": via.get(s), "error": errors.get(s),
+                               "relays": {}, "p2p": [], "routes": []}
+        if s not in conns:
+            continue
+        for p in conns[s].path("interface", "wireguard", "peers"):
+            info = peer(p)
+            if p2p_if and p.get("interface") == p2p_if:
+                e["p2p"].append(info)
+            for r, rc in relays.items():
+                if p.get("interface") == rc["site_if"]:
+                    e["relays"][r] = info
+        for rt in conns[s].path("ip", "route"):
+            dst = rt.get("dst-address")
+            if dst in lan_site and not rt.get("dynamic"):
+                e["routes"].append({"dst": dst, "to_site": lan_site[dst], "gateway": rt.get("gateway"),
+                                    "path": path_of(rt.get("gateway")), "distance": rt.get("distance"),
+                                    "active": bool(rt.get("active"))})
+
+    def active_path(a, b):
+        return next((rt["path"] for rt in out["sites"][a]["routes"]
+                     if rt["to_site"] == b and rt["active"]), None)
+
+    names = list(sites)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            out["pairs"].append({"a": a, "b": b, "a_to_b": active_path(a, b), "b_to_a": active_path(b, a)})
+
+    for api in conns.values():
+        api.close()
+    return out
+
+
 def status(cfg):
-    conns = connect_all(cfg)
-    for r in cfg["relays"]:
+    st = collect_status(cfg)
+
+    def ago(sec):
+        return "never" if sec is None else f"{sec:.0f}s ago"
+
+    for name, e in {**st["relays"], **st["sites"]}.items():
+        if not e["reachable"]:
+            print(f"[{name}] UNREACHABLE: {e['error']}")
+        elif name in st["sites"]:
+            print(f"[{name}] connected via {e['via']}")
+    for r, e in st["relays"].items():
         print(f"\n=== {r} ===")
-        for p in conns[r].path("interface", "wireguard", "peers"):
-            print(f'  {p.get("allowed-address", ""):32} from {p.get("current-endpoint-address") or "-":15}'
-                  f'  handshake {p.get("last-handshake") or "never"}')
-    if (cfg.get("p2p") or {}).get("enabled"):
-        ifname = cfg["p2p"]["interface"]
+        for p in e["peers"]:
+            print(f'  {p["allowed"]:32} from {p["endpoint"] or "-":15}  handshake {ago(p["handshake_s"])}')
+    if any(e["p2p"] for e in st["sites"].values()):
         print("\n=== Direct P2P tunnels ===")
-        for s in cfg["sites"]:
-            for p in conns[s].path("interface", "wireguard", "peers"):
-                if p.get("interface") == ifname:
-                    print(f'  {s:8} -> {p.get("allowed-address", ""):30} '
-                          f'handshake {p.get("last-handshake") or "never"}')
-    m = load_metrics()
+        for s, e in st["sites"].items():
+            for p in e["p2p"]:
+                print(f'  {s:8} -> {p["allowed"]:30} handshake {ago(p["handshake_s"])}')
+    m = st["metrics"]
     if m.get("rtt"):
         print(f"\n=== Delays measured {m.get('time')} (ms) ===")
         for s, row in m["rtt"].items():
             print(f"  {s:8} " + "  ".join(f"{r} {('-' if v is None else v)}" for r, v in row.items()))
-    lans = {sc["lan"] for sc in cfg["sites"].values()}
-    for s in cfg["sites"]:
+    for s, e in st["sites"].items():
+        if not e["reachable"]:
+            continue
         print(f"\n=== {s} ===")
-        for rt in conns[s].path("ip", "route"):
-            if rt.get("dst-address") in lans and not rt.get("dynamic"):
-                state = "ACTIVE  " if rt.get("active") else "standby "
-                print(f'  {state} {rt["dst-address"]:15} via {rt.get("gateway")}  distance {rt.get("distance")}')
-    for api in conns.values():
-        api.close()
+        for rt in e["routes"]:
+            state = "ACTIVE  " if rt["active"] else "standby "
+            print(f'  {state} {rt["dst"]:15} via {rt["gateway"]}  distance {rt["distance"]}')
 
 
 if __name__ == "__main__":
     commands = {"apply": apply, "status": status, "optimize": optimize, "watch": watch}
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd not in commands:
-        print("usage: python3 netctl.py [status|apply|optimize|watch [seconds]]")
+        print("usage: python3 netctl.py [status [--json]|apply|optimize|watch [seconds]]")
         sys.exit(1)
     cfg = load()
     try:
-        if cmd == "watch":
+        if cmd == "status" and "--json" in sys.argv[2:]:
+            print(json.dumps(collect_status(cfg), indent=2))
+        elif cmd == "watch":
             watch(cfg, int(sys.argv[2]) if len(sys.argv) > 2 else 60)
         else:
             commands[cmd](cfg)

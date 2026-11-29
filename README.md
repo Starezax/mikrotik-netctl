@@ -16,14 +16,15 @@ measures delays to pick the fastest relay, and lets new routers join with one co
 | Configure every router to match `network.yaml` (safe to rerun, repairs drift) | `python3 netctl.py apply` |
 | Measure RTT site → relay, pick the best relay per site pair, apply | `python3 netctl.py optimize` |
 | Keep optimizing every N seconds (monitoring loop) | `python3 netctl.py watch 30` |
-| Accept new routers (one-time invite codes) | `python3 enroll_server.py` |
+| Accept new routers (one-time invite codes) + JSON API for the GUI | `python3 enroll_server.py` |
+| The whole network's state as JSON | `python3 netctl.py status --json` |
 | Join a fresh router to the network (run in its LAN) | `python3 provision.py --password PASS --token INVITE --name hEX-D` |
 
 ## Repository
 
 ```
 netctl.py          controller: status / apply / optimize / watch
-enroll_server.py   controller: HTTP :8080 registration service for new routers
+enroll_server.py   controller: HTTP :8080, enrollment of new routers + GUI API (/api/*)
 provision.py       client: provisions a fresh router from a PC in its LAN
 network.yaml       desired state of the network (relays, sites, invites, p2p)
 lab/topology.html  interactive GNS3 topology: click a node to see its commands

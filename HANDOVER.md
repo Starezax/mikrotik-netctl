@@ -1,7 +1,7 @@
 # HANDOVER — mikrotik-netctl (UCU Computer Networks semester project)
 
 This file is written for an AI assistant (or a teammate) picking up the project cold.
-Read it fully before touching anything. Last updated: 2026-11-09.
+Read it fully before touching anything. Last updated: 2026-11-29.
 
 ## 1. The assignment (original wording, Ukrainian, translated)
 
@@ -30,8 +30,9 @@ Plan from the course: first a simulation in **GNS3**, then real MikroTik hEX dev
 | Provisioning of a new router (invite code, keys generated on router) | Done, tested with hEX-D | `provision.py`, `enroll_server.py` |
 | Route optimization: relay chosen by measured RTT, hysteresis, watch loop | Done, tested | `netctl.py optimize`, `watch` |
 | Route optimization: direct P2P tunnels when NAT allows, relay fallback | Done, tested | `netctl.py` (p2p section), `network.yaml: p2p` |
-| UI (web page on the controller) | **Not started** — next task | — |
-| Move to real hEX hardware | Not started | see section 9 |
+| UI: JSON API on the controller (status, jobs, invites, sites) | Done, tested on hardware | `enroll_server.py` `/api/*`, section 11 |
+| UI: the web page itself | **Not started** — next task | section 9 |
+| Move to real hEX hardware (3 sites + INET hEX, relays as CHR in UTM on a Mac) | Done: enroll, P2P, fallback, failover, optimize | `docs/hardware-setup.md` (branch `hardware`) |
 
 ## 3. Architecture in one paragraph
 
@@ -87,15 +88,18 @@ State worth knowing:
 
 | File | Runs on | Purpose |
 |---|---|---|
-| `netctl.py` | CONTROLLER | `status`, `apply`, `optimize`, `watch [s]`. Desired state → RouterOS via API. Idempotent; marks everything it owns with `comment=netctl`; prunes only its own items. |
-| `enroll_server.py` | CONTROLLER | HTTP :8080. `GET /relays`, `POST /enroll {token,name,keys}`. Validates one-time invite, adds peers+routes on relays, writes the site into `network.yaml`, then retries `apply` until the new router is reachable. |
+| `netctl.py` | CONTROLLER | `status [--json]`, `apply`, `optimize`, `watch [s]`. Desired state → RouterOS via API. Idempotent; marks everything it owns with `comment=netctl`; prunes only its own items. Also a library: `collect_status()`, `apply()`, `optimize()` return dicts. |
+| `enroll_server.py` | CONTROLLER | HTTP :8080. For routers: `GET /relays`, `POST /enroll {token,name,keys}` (validates one-time invite, adds peers+routes on relays, writes the site into `network.yaml`, then retries `apply` as a job until the new router is reachable). For the GUI: `/api/*` (section 11). `--optimize-every N` replaces a separate `watch`. |
 | `provision.py` | a PC in the new router's LAN | Logs into the fresh router (192.168.88.1, admin), creates WireGuard interfaces (keys generated on the router), registers with the controller, applies returned config (identity, `controller` account, tunnel addresses, relay peers, LAN 10.10.N.1, API restricted). |
 | `network.yaml` | CONTROLLER | Desired state: API account, relays, sites (id + lan), one-time `invites`, `p2p` block. |
 | `metrics.json` | CONTROLLER (gitignored) | Last RTT measurements and chosen relay per site pair. |
 | `lab/topology.html` | browser | Interactive diagram: click a node → GNS3 module, interfaces, current state, all commands by step. |
 
 Key functions in `netctl.py`: `ensure()` (add/fix one RouterOS item), `prune()`, `ensure_wg()`,
-`connect_all()` (sites reached via relay tunnel addresses, falls back to the second relay),
+`try_connect_all()` (all routers in parallel, unreachable ones reported, not raised; sites reached via
+relay tunnel addresses, falls back to the second relay), `connect_all()` (same, but raises),
+`collect_status()` (live state as data; `status` only prints it), `say()`/`OUT` (all progress output;
+the server points `OUT` at a job's log),
 `relay_order()` (cost = RTT(a,relay)+RTT(b,relay), keeps stored choice), `optimize()` (hysteresis 20% and
 5 ms), `setup_p2p()` (public IP learned from relays' `current-endpoint-address`, waits ≤30 s for
 handshakes, pair is "direct" if a handshake is younger than 180 s).
@@ -133,8 +137,8 @@ phase 3 P2P tunnels (if enabled) → phase 4 site routes (P2P first if working, 
    hEX.
 4. **Hole punching through RouterOS NAT fails** (see section 7). Symptom on the site: `tx` grows, `rx=0`
    on `wg-p2p` peers; on the ISP: conntrack entries for :13233 without the `S` flag. Fix: port mapping
-   + `/ip firewall connection remove [find where dst-address~":13233"]` (and src-address) to clear stuck
-   entries.
+   + `/ip firewall connection remove [find where protocol=udp]` to clear stuck entries (on RouterOS 7.25
+   the older `dst-address~":13233"` filter matches nothing).
 5. One NAT node in GNS3 takes one link → separate NAT-D for PC-D.
 6. Adapters can only be changed on a stopped node; other nodes can keep running.
 7. GitHub rejects passwords for git: use an SSH key (current setup) or a token in the remote URL.
@@ -144,11 +148,13 @@ phase 3 P2P tunnels (if enabled) → phase 4 site routes (P2P first if working, 
 
 ## 9. What's next (priority order)
 
-1. **UI** (client side). Plan agreed with the user: a web page served by `enroll_server.py` on :8080:
-   topology (sites, relays, which pairs are direct vs via relay), RTT table and chosen relay per pair,
-   per-router status (handshakes, active routes), buttons "optimize", "apply", "create invite". Reuse the
-   data `status`/`optimize` already compute (refactor them to return dicts, print separately).
-   Reach it from a browser: PC-D (Alpine has no GUI — consider a small GUI node or GNS3 Cloud to the host).
+1. **UI** (client side). The backend is ready: everything the page needs is in the JSON API (section 11),
+   so the UI is front-end work only, in any framework. Suggested views: topology (sites, relays, each pair
+   `direct` / `RELAY1` / `RELAY2` from `/api/status` `pairs`, unreachable routers greyed out), RTT table
+   and chosen relay per pair (`/api/metrics`), per-router detail (handshakes, rx/tx, active and standby
+   routes), buttons "apply", "optimize" (show the job log live by polling `/api/jobs/ID`), invites
+   (create/withdraw), remove site. Serve it as static files from `enroll_server.py` or from any dev server
+   (CORS is open). On hardware the Mac is the controller, so a browser on the Mac works directly.
 2. **netctl robustness**: count a relay as down only after 2 failed measurements; more pings per sample;
    passwords from environment variables instead of YAML.
 3. **Optional: real symmetric NAT** on one ISP (Alpine with `iptables -t nat -A POSTROUTING -o eth0 -j
@@ -157,10 +163,7 @@ phase 3 P2P tunnels (if enabled) → phase 4 site routes (P2P first if working, 
 4. **Security hardening for the report**: api-ssl (8729) instead of plain API, disable unused services
    (telnet, ftp, www), MNDP off (`/ip neighbor discovery-settings set discover-interface-list=none`),
    remove the leftover DHCP clients on public-segment ether1, input-chain firewall.
-5. **Hardware (real hEX)**: needs at least 3 hEX for sites; providers = real networks (home router, phone
-   hotspot = CGNAT), relays = 2 VPS or laptops; a 4th hEX can emulate "internet + 3 ISPs" with three
-   src-nat rules. On real hEX the LAN is `bridge` (pass `--lan-if bridge` to provision.py), ether1 is WAN,
-   default password is on the sticker.
+5. **Hardware**: done, see `docs/hardware-setup.md`. Open item: relays on real VPSes instead of UTM.
 6. **Report** (Ukrainian, signed "Botsko Arsen"): screenshots listed in `docs/demo.md`.
 
 ## 10. How to work with the user
@@ -171,3 +174,46 @@ phase 3 P2P tunnels (if enabled) → phase 4 site routes (P2P first if working, 
   pasted into lab reports as-is. For RouterOS, separate code blocks per command help (console paste issue).
 - Prefers concise, practical answers with working code.
 - Ask for the real output after each step and verify it before moving on; diagnose from outputs.
+
+## 11. Controller API for the GUI
+
+`python3 enroll_server.py` (port 8080) serves it next to the enrollment endpoints. JSON in and out,
+CORS open (`Access-Control-Allow-Origin: *`). If `NETCTL_TOKEN` is set in the server's environment,
+every `/api/*` request needs `Authorization: Bearer <token>`.
+
+| Request | Answer |
+|---|---|
+| `GET /api/status` | live state, cached 5 s (shape below); takes ~0.3 s, up to ~10 s when a relay is down |
+| `GET /api/network` | `network.yaml` as JSON, API password replaced by `***` |
+| `GET /api/metrics` | `{"time", "rtt": {site: {relay: ms or null}}, "choice": {"A\|B": relay}}` |
+| `POST /api/apply`, `POST /api/optimize` | `202` + job summary `{"id", "kind", "state": "queued"}` |
+| `GET /api/jobs` | recent jobs (last 50), newest first, without logs |
+| `GET /api/jobs/ID` | `{"id", "kind", "state": queued/running/done/failed, "created", "started", "finished", "log": [lines], "result", "error"}` |
+| `GET /api/invites` | `{"invites": [...]}` |
+| `POST /api/invites` | body `{"token": "INVITE-X"}` or `{}` (random) → `{"token"}`; `409` if it exists |
+| `DELETE /api/invites/TOKEN` | withdraw an unused invite |
+| `DELETE /api/sites/NAME` | remove the site from `network.yaml` and start an apply job; the router itself keeps its config |
+
+Jobs run one at a time (one lock for everything that touches routers, enrollments included); a second
+request is queued, not refused. Results: `apply` → `{"changes": n, "p2p": {"A|B": true/false}}`;
+`optimize` → that plus `"rtt"` and `"pairs": [{"a", "b", "relay", "was", "kept", "cost": {relay: ms}}]`.
+Enrollment creates a job `enroll NAME` too, so the GUI can show a new router joining.
+
+`/api/status` (also `python3 netctl.py status --json`):
+```
+{"time": "...",
+ "relays": {"RELAY1": {"public", "reachable", "via", "error",
+                       "peers": [{"interface", "site", "allowed", "endpoint", "endpoint_port",
+                                  "handshake_s", "rx", "tx"}]}},
+ "sites":  {"hEX-A": {"id", "lan", "reachable", "via", "error",
+                      "relays": {"RELAY1": <peer>, ...},   # the site's tunnel to each relay
+                      "p2p": [<peer>, ...],                 # "site" = the other end
+                      "routes": [{"dst", "to_site", "gateway", "path": "direct"|"RELAY1"|..., "distance", "active"}]}},
+ "pairs":  [{"a", "b", "a_to_b": "direct"|"RELAY1"|...|null, "b_to_a": ...}],
+ "metrics": <same as /api/metrics>}
+```
+`handshake_s` is seconds since the last handshake (`null` = never). A router that can't be reached has
+`"reachable": false` and the reason in `"error"`. The request doesn't fail.
+
+Don't run `netctl.py apply/optimize/watch` in a terminal while the server is up. They would bypass its
+lock. Use the API, or start the server with `--optimize-every 60`.

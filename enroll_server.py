@@ -1,27 +1,54 @@
 #!/usr/bin/env python3
-"""enroll_server: the controller's registration service for new routers.
+"""enroll_server: the controller's HTTP service, for new routers and for the GUI.
 
-  python3 enroll_server.py
+  python3 enroll_server.py [--port 8080] [--optimize-every SECONDS]
 
-Listens on port 8080:
-  GET  /relays   which WireGuard interfaces a new router must create (no secrets)
-  POST /enroll   register a router: {"token", "name", "keys": {relay: public_key}}
+For new routers (used by provision.py):
+  GET  /relays                which WireGuard interfaces a new router must create (no secrets)
+  POST /enroll                register a router: {"token", "name", "keys": {relay: public_key}}
 
-On a valid one-time invite it adds the router on every relay, writes it into
-network.yaml, and then keeps running `apply` until the new router is reachable,
-so every other router gets a route to the new LAN.
+For the GUI (JSON; see HANDOVER.md for the response shapes):
+  GET    /api/status          live state of every router (cached for a few seconds)
+  GET    /api/network         network.yaml (the API password hidden)
+  GET    /api/metrics         last measured delays and chosen relays
+  POST   /api/apply           start `apply` as a background job -> {"id": ...}
+  POST   /api/optimize        start `optimize` as a background job
+  GET    /api/jobs            recent jobs (without their logs)
+  GET    /api/jobs/ID         one job: state, log lines, result
+  GET    /api/invites         unused invite codes
+  POST   /api/invites         new invite: {"token": "..."} or {} for a random one
+  DELETE /api/invites/TOKEN   withdraw an invite
+  DELETE /api/sites/NAME      remove a site from network.yaml, then run apply (a job)
+
+If the environment variable NETCTL_TOKEN is set, /api/* needs the header
+"Authorization: Bearer <NETCTL_TOKEN>". /relays and /enroll are protected by the invites.
+
+One lock (ROUTERS) serializes everything that changes routers: jobs and enrollments run one
+at a time, so `netctl.py apply/optimize/watch` should not run separately while the server is up.
 """
+import argparse
+import itertools
 import json
+import os
+import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlparse
 
 import yaml
 
 import netctl
 
 CFG_PATH = "network.yaml"
-LOCK = threading.Lock()
+ROUTERS = threading.Lock()   # anything that configures routers
+CFG = threading.Lock()       # read-modify-write of network.yaml
+TOKEN = os.environ.get("NETCTL_TOKEN")
+STATUS_TTL = 5               # seconds a /api/status answer is reused
+
+
+def now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def load_cfg():
@@ -29,9 +56,67 @@ def load_cfg():
 
 
 def save_cfg(cfg):
-    with open(CFG_PATH, "w") as f:
+    tmp = CFG_PATH + ".tmp"
+    with open(tmp, "w") as f:
         yaml.safe_dump(cfg, f, sort_keys=False)
+    os.replace(tmp, CFG_PATH)   # readers never see a half-written file
 
+
+# ---------- background jobs ----------
+
+JOBS = {}
+JOB_IDS = itertools.count(1)
+KEEP_JOBS = 50
+
+
+def start_job(kind, fn, hold_lock=True):
+    """Run fn in a thread; its netctl output goes into the job's log.
+
+    hold_lock=True: fn() runs holding ROUTERS. Otherwise fn(locked, log) gets a helper
+    locked(f) to run parts under the lock, and log(msg) for its own messages.
+    """
+    job = {"id": next(JOB_IDS), "kind": kind, "state": "queued", "created": now(),
+           "started": None, "finished": None, "log": [], "result": None, "error": None}
+    JOBS[job["id"]] = job
+    for old in sorted(JOBS)[:-KEEP_JOBS]:
+        del JOBS[old]
+
+    def log(msg=""):
+        print(msg)
+        job["log"].extend(str(msg).splitlines() or [""])
+
+    def locked(f):
+        with ROUTERS:
+            if job["state"] == "queued":
+                job["state"], job["started"] = "running", now()
+            netctl.OUT = log
+            try:
+                return f()
+            finally:
+                netctl.OUT = print
+
+    def run():
+        try:
+            job["result"] = locked(fn) if hold_lock else fn(locked, log)
+            job["state"] = "done"
+        except Exception as e:
+            job["state"], job["error"] = "failed", str(e)
+            log(f"ERROR: {e}")
+        job["finished"] = now()
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+def busy(kinds):
+    return any(j["state"] in ("queued", "running") and j["kind"] in kinds for j in JOBS.values())
+
+
+def job_summary(j):
+    return {k: v for k, v in j.items() if k not in ("log", "result")}
+
+
+# ---------- enrollment ----------
 
 def relay_public_key(api):
     for i in api.path("interface", "wireguard"):
@@ -41,12 +126,10 @@ def relay_public_key(api):
 
 
 def enroll(req):
-    with LOCK:
+    with ROUTERS, CFG:
         cfg = load_cfg()
-        cfg["sites"] = cfg.get("sites") or {}
-        cfg["invites"] = cfg.get("invites") or []
         token = req.get("token")
-        if token not in (cfg.get("invites") or []):
+        if token not in cfg["invites"]:
             return 403, {"error": "invalid or already used invite"}
         keys = req.get("keys") or {}
         if set(keys) != set(cfg["relays"]):
@@ -76,53 +159,187 @@ def enroll(req):
         cfg["invites"].remove(token)
         save_cfg(cfg)
 
-    threading.Thread(target=finish, args=(name,), daemon=True).start()
+    start_job(f"enroll {name}", lambda locked, log: finish(name, locked, log), hold_lock=False)
     return 200, {"name": name, "id": new_id, "lan": lan, "api": cfg["api"], "relays": relays_out}
 
 
-def finish(name):
-    """Wait until the new router's tunnel is up, then run apply for the whole network."""
+def finish(name, locked, log):
+    """Wait until the new router's tunnel is up, then run apply for the whole network.
+
+    The lock is taken per attempt, so other enrollments are not blocked while we wait.
+    """
     for attempt in range(1, 13):
         time.sleep(10)
-        with LOCK:
-            try:
-                netctl.CHANGES = 0
-                netctl.apply(load_cfg())
-                print(f"[enroll] {name} is in the network")
-                return
-            except Exception as e:
-                print(f"[enroll] waiting for {name} (attempt {attempt}/12): {e}")
-    print(f"[enroll] gave up on {name}: run `python3 netctl.py apply` by hand")
+        try:
+            result = locked(lambda: netctl.apply(load_cfg()))
+            log(f"[enroll] {name} is in the network")
+            return result
+        except Exception as e:
+            log(f"[enroll] waiting for {name} (attempt {attempt}/12): {e}")
+    raise RuntimeError(f"gave up on {name}: run apply by hand")
+
+
+# ---------- GUI API ----------
+
+STATUS = {"time": 0, "data": None}
+STATUS_LOCK = threading.Lock()
+
+
+def get_status():
+    with STATUS_LOCK:   # concurrent GUI polls share one round of router queries
+        if STATUS["data"] is None or time.time() - STATUS["time"] > STATUS_TTL:
+            STATUS["data"], STATUS["time"] = netctl.collect_status(load_cfg()), time.time()
+        return STATUS["data"]
+
+
+def public_network():
+    cfg = load_cfg()
+    cfg["api"] = {**cfg["api"], "password": "***"}
+    return cfg
+
+
+def add_invite(req):
+    token = (req.get("token") or f"INVITE-{secrets.token_hex(3).upper()}").strip()
+    with CFG:
+        cfg = load_cfg()
+        if token in cfg["invites"]:
+            return 409, {"error": f"invite already exists: {token}"}
+        cfg["invites"].append(token)
+        save_cfg(cfg)
+    return 200, {"token": token}
+
+
+def remove_invite(token):
+    with CFG:
+        cfg = load_cfg()
+        if token not in cfg["invites"]:
+            return 404, {"error": f"no such invite: {token}"}
+        cfg["invites"].remove(token)
+        save_cfg(cfg)
+    return 200, {"removed": token}
+
+
+def remove_site(name):
+    """Forget a site: the next apply removes its peers and routes from every other router.
+
+    The site router itself keeps its configuration (reset it by hand to reuse it).
+    """
+    with CFG:
+        cfg = load_cfg()
+        if name not in cfg["sites"]:
+            return 404, {"error": f"no such site: {name}"}
+        del cfg["sites"][name]
+        save_cfg(cfg)
+    job = start_job(f"remove {name}", lambda: netctl.apply(load_cfg()))
+    return 202, job_summary(job)
+
+
+def run_command(kind):
+    fn = {"apply": netctl.apply, "optimize": netctl.optimize}[kind]
+    job = start_job(kind, lambda: fn(load_cfg()))
+    return 202, job_summary(job)
+
+
+def periodic_optimize(every):
+    while True:
+        time.sleep(every)
+        if not busy({"apply", "optimize"}):
+            start_job("optimize", lambda: netctl.optimize(load_cfg()))
+
+
+def route(method, path, body):
+    """GUI API dispatch: (method, path) -> (http code, JSON-able data)."""
+    parts = [unquote(p) for p in path.strip("/").split("/")][1:]   # drop "api"
+    if method == "GET":
+        if parts == ["status"]:
+            return 200, get_status()
+        if parts == ["network"]:
+            return 200, public_network()
+        if parts == ["metrics"]:
+            return 200, netctl.load_metrics()
+        if parts == ["invites"]:
+            return 200, {"invites": load_cfg()["invites"]}
+        if parts == ["jobs"]:
+            return 200, {"jobs": [job_summary(j) for j in sorted(JOBS.values(), key=lambda j: -j["id"])]}
+        if len(parts) == 2 and parts[0] == "jobs" and parts[1].isdigit() and int(parts[1]) in JOBS:
+            return 200, JOBS[int(parts[1])]
+    if method == "POST":
+        if parts in (["apply"], ["optimize"]):
+            return run_command(parts[0])
+        if parts == ["invites"]:
+            return add_invite(body)
+    if method == "DELETE" and len(parts) == 2:
+        if parts[0] == "invites":
+            return remove_invite(parts[1])
+        if parts[0] == "sites":
+            return remove_site(parts[1])
+    return 404, {"error": f"not found: {method} {path}"}
 
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, data):
-        body = json.dumps(data).encode()
+        body = json.dumps(data, default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        # the GUI may be served from another port or host (a dev server, a file)
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n)) if n else {}
+
+    def handle_api(self, method):
+        if TOKEN and self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            return self.reply(401, {"error": "missing or wrong Authorization: Bearer token"})
+        try:
+            code, data = route(method, urlparse(self.path).path, self.body() if method == "POST" else {})
+        except Exception as e:
+            code, data = 500, {"error": str(e)}
+        self.reply(code, data)
+
+    def do_OPTIONS(self):   # CORS preflight
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.end_headers()
+
     def do_GET(self):
+        if self.path.startswith("/api/"):
+            return self.handle_api("GET")
         if self.path == "/relays":
             cfg = load_cfg()
-            self.reply(200, {"relays": {r: {"site_if": rc["site_if"], "site_port": rc["site_port"]}
-                                        for r, rc in cfg["relays"].items()}})
-        else:
-            self.reply(404, {"error": "not found"})
+            return self.reply(200, {"relays": {r: {"site_if": rc["site_if"], "site_port": rc["site_port"]}
+                                               for r, rc in cfg["relays"].items()}})
+        self.reply(404, {"error": "not found"})
+
+    def do_DELETE(self):
+        if self.path.startswith("/api/"):
+            return self.handle_api("DELETE")
+        self.reply(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path.startswith("/api/"):
+            return self.handle_api("POST")
         if self.path != "/enroll":
             return self.reply(404, {"error": "not found"})
         try:
-            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-            code, data = enroll(req)
+            code, data = enroll(self.body())
         except Exception as e:
             code, data = 500, {"error": str(e)}
         self.reply(code, data)
 
 
 if __name__ == "__main__":
-    print("enroll server listening on :8080")
-    ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+    ap = argparse.ArgumentParser(description="netctl controller: enrollment and GUI API")
+    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--optimize-every", type=int, default=0, metavar="SECONDS",
+                    help="run optimize periodically (0 = off), instead of a separate `netctl.py watch`")
+    a = ap.parse_args()
+    if a.optimize_every:
+        threading.Thread(target=periodic_optimize, args=(a.optimize_every,), daemon=True).start()
+    print(f"controller listening on :{a.port}" + (" (API token required)" if TOKEN else ""))
+    ThreadingHTTPServer(("0.0.0.0", a.port), Handler).serve_forever()
