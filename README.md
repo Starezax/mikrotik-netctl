@@ -29,6 +29,7 @@ network.yaml       desired state of the network (relays, sites, invites, p2p)
 lab/topology.html  interactive GNS3 topology: click a node to see its commands
 docs/
   lab-setup.md       rebuild the GNS3 lab from scratch, every command in order
+  hardware-setup.md  the same on real devices: 4 × hEX S + a MacBook (branch `hardware`)
   architecture.md    how it works: tunnels, management path, provisioning, optimization, P2P
   demo.md            defense demo script with expected outputs and report screenshots
   troubleshooting.md problems we hit and how they were fixed
