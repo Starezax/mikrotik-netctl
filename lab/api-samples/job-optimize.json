@@ -1,0 +1,92 @@
+{
+    "id": 1,
+    "kind": "optimize",
+    "state": "done",
+    "created": "2026-11-29 15:34:34",
+    "started": "2026-11-29 15:34:34",
+    "finished": "2026-11-29 15:34:38",
+    "log": [
+        "[hEX-A] connected via 10.101.0.11",
+        "[hEX-B] connected via 10.101.0.12",
+        "[hEX-C] connected via 10.101.0.13",
+        "",
+        "RTT from each site to each relay (ms):",
+        "              RELAY1    RELAY2",
+        "  hEX-A          5.5       5.4",
+        "  hEX-B          5.2       5.4",
+        "  hEX-C          4.5       8.4",
+        "",
+        "Relay for each pair of sites:",
+        "  hEX-A <-> hEX-B: RELAY1 10.7, RELAY2 10.8 -> RELAY1",
+        "  hEX-A <-> hEX-C: RELAY1 10.0, RELAY2 13.8 -> RELAY1",
+        "  hEX-B <-> hEX-C: RELAY1 9.7, RELAY2 13.8 -> RELAY1",
+        "",
+        "[hEX-A] connected via 10.101.0.11",
+        "[hEX-B] connected via 10.101.0.12",
+        "[hEX-C] connected via 10.101.0.13",
+        "",
+        "P2P between sites:",
+        "  hEX-A <-> hEX-B: direct",
+        "  hEX-A <-> hEX-C: direct",
+        "  hEX-B <-> hEX-C: via relay (no handshake)",
+        "Done: everything already matches network.yaml."
+    ],
+    "result": {
+        "rtt": {
+            "hEX-A": {
+                "RELAY1": 5.5,
+                "RELAY2": 5.4
+            },
+            "hEX-B": {
+                "RELAY1": 5.2,
+                "RELAY2": 5.4
+            },
+            "hEX-C": {
+                "RELAY1": 4.5,
+                "RELAY2": 8.4
+            }
+        },
+        "pairs": [
+            {
+                "a": "hEX-A",
+                "b": "hEX-B",
+                "relay": "RELAY1",
+                "was": "RELAY1",
+                "kept": false,
+                "cost": {
+                    "RELAY1": 10.7,
+                    "RELAY2": 10.8
+                }
+            },
+            {
+                "a": "hEX-A",
+                "b": "hEX-C",
+                "relay": "RELAY1",
+                "was": "RELAY1",
+                "kept": false,
+                "cost": {
+                    "RELAY1": 10.0,
+                    "RELAY2": 13.8
+                }
+            },
+            {
+                "a": "hEX-B",
+                "b": "hEX-C",
+                "relay": "RELAY1",
+                "was": "RELAY1",
+                "kept": false,
+                "cost": {
+                    "RELAY1": 9.7,
+                    "RELAY2": 13.8
+                }
+            }
+        ],
+        "changes": 0,
+        "p2p": {
+            "hEX-A|hEX-B": true,
+            "hEX-A|hEX-C": true,
+            "hEX-B|hEX-C": false
+        }
+    },
+    "error": null
+}
