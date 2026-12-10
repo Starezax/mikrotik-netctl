@@ -1,0 +1,34 @@
+api:
+  user: controller
+  password: admin
+relays:
+  RELAY1:
+    mgmt: 172.16.100.101
+    public: 172.16.100.101
+    port: 51820
+    net: 10.101.0
+    site_if: wg-r1
+    site_port: 13231
+  RELAY2:
+    mgmt: 172.16.100.102
+    public: 172.16.100.102
+    port: 51820
+    net: 10.102.0
+    site_if: wg-r2
+    site_port: 13232
+sites:
+  hEX-A:
+    id: 11
+    lan: 10.10.1.0/24
+  hEX-B:
+    id: 12
+    lan: 10.10.2.0/24
+  hEX-C:
+    id: 13
+    lan: 10.10.3.0/24
+invites: []
+p2p:
+  enabled: true
+  net: 10.100.0
+  interface: wg-p2p
+  port: 13233

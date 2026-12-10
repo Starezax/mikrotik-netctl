@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>netctl</title>
+<link rel="stylesheet" href="vendor/pico.min.css">
+<style>
+  svg { width: 100%; }
+  svg text { text-anchor: middle; font-size: 11px; fill: var(--pico-color); }
+  line, .pair { fill: none; stroke-width: 2; }
+  .up { stroke: #2a9d5c; } .down { stroke: #d33; stroke-dasharray: 3 4; opacity: .5; }
+  .direct { stroke: #2a9d5c; } .relay { stroke: #3b82f6; stroke-dasharray: 6 4; }
+  .node { cursor: pointer; } .node circle { fill: var(--pico-card-background-color); stroke: #888; stroke-width: 2; }
+  .relay circle { stroke: #3b82f6; } .site circle { stroke: #2a9d5c; }
+  .off { opacity: .35; } .sel circle { stroke-width: 4; }
+  pre { max-height: 20rem; padding: 1rem; } .err { color: #d33; }
+</style>
+<script src="app.js"></script>
+<script defer src="vendor/alpine.min.js"></script>
+</head>
+<body>
+<main class="container" x-data="netctl">
+  <nav>
+    <ul><li><strong>netctl</strong></li><li><small x-text="status?.time"></small></li></ul>
+    <ul>
+      <li><input placeholder="API token" x-model="token" @change="localStorage.token = token"></li>
+      <li><button @click="run('POST', 'apply')">Apply</button></li>
+      <li><button class="secondary" @click="run('POST', 'optimize')">Optimize</button></li>
+    </ul>
+  </nav>
+  <p class="err" x-show="error" x-text="error"></p>
+
+  <article>
+    <header>Topology <small>- solid: direct P2P, dashed: via relay, faded: unreachable. Click a site.</small></header>
+    <div x-html="svg()" @click="site = $event.target.closest('[data-site]')?.dataset.site ?? site"></div>
+  </article>
+
+  <template x-if="s">
+    <article>
+      <header><strong x-text="site"></strong> <small x-text="`LAN ${s.lan} · via ${s.via} ${s.error ?? ''}`"></small>
+        <button class="outline secondary" style="float:right" @click="confirm(`Remove ${site}?`) && run('DELETE', `sites/${site}`)">Remove</button></header>
+      <table>
+        <tr><th>Tunnel</th><th>Endpoint</th><th>Handshake</th><th>rx / tx</th></tr>
+        <template x-for="[name, p] in [...Object.entries(s.relays), ...s.p2p.map(p => ['P2P ' + p.site, p])]">
+          <tr><td x-text="name"></td><td x-text="p && `${p.endpoint}:${p.endpoint_port}`"></td>
+            <td x-text="p && ago(p.handshake_s)" :class="up(p) ? '' : 'err'"></td><td x-text="p && `${p.rx} / ${p.tx}`"></td></tr>
+        </template>
+      </table>
+      <table>
+        <tr><th>Destination</th><th>Path</th><th>Gateway</th><th>Distance</th></tr>
+        <template x-for="r in s.routes">
+          <tr :style="r.active ? 'font-weight:bold' : 'opacity:.6'"><td x-text="`${r.to_site} ${r.dst}`"></td>
+            <td x-text="r.path + (r.active ? ' (active)' : '')"></td><td x-text="r.gateway"></td><td x-text="r.distance"></td></tr>
+        </template>
+      </table>
+    </article>
+  </template>
+
+  <article>
+    <header>RTT site → relay (ms) <small x-text="status?.metrics.time"></small></header>
+    <table>
+      <tr><th>Site</th><template x-for="r in Object.keys(status?.relays ?? {})"><th x-text="r"></th></template></tr>
+      <template x-for="[site, rtt] in Object.entries(status?.metrics.rtt ?? {})">
+        <tr><td x-text="site"></td><template x-for="ms in Object.values(rtt)"><td x-text="ms ?? 'down'"></td></template></tr>
+      </template>
+    </table>
+  </article>
+
+  <article x-show="job">
+    <header>Job <span x-text="`#${job?.id} ${job?.kind}: ${job?.state}`"></span></header>
+    <pre x-text="job?.log.join('\n')"></pre>
+  </article>
+
+  <div class="grid">
+    <article>
+      <header>Invites</header>
+      <template x-for="t in invites">
+        <p><code x-text="provisionCmd(t)"></code> <a href="#" @click.prevent="run('DELETE', `invites/${t}`)">withdraw</a></p>
+      </template>
+      <button @click="run('POST', 'invites', {})">New invite</button>
+    </article>
+    <article>
+      <header>Recent jobs</header>
+      <template x-for="j in jobs">
+        <p><a href="#" @click.prevent="job = await api('GET', `jobs/${j.id}`)" x-text="`#${j.id} ${j.kind}`"></a>
+          <small x-text="`${j.state} · ${j.created}`"></small></p>
+      </template>
+    </article>
+  </div>
+</main>
+</body>
+</html>

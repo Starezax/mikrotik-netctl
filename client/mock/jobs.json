@@ -1,0 +1,13 @@
+{
+    "jobs": [
+        {
+            "id": 1,
+            "kind": "optimize",
+            "state": "done",
+            "created": "2026-11-29 15:34:34",
+            "started": "2026-11-29 15:34:34",
+            "finished": "2026-11-29 15:34:38",
+            "error": null
+        }
+    ]
+}

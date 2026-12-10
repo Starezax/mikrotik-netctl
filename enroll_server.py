@@ -20,6 +20,8 @@ For the GUI (JSON; see HANDOVER.md for the response shapes):
   DELETE /api/invites/TOKEN   withdraw an invite
   DELETE /api/sites/NAME      remove a site from network.yaml, then run apply (a job)
 
+Everything else under GET is the web UI: static files from client/ (open http://HOST:8080/).
+
 If the environment variable NETCTL_TOKEN is set, /api/* needs the header
 "Authorization: Bearer <NETCTL_TOKEN>". /relays and /enroll are protected by the invites.
 
@@ -45,6 +47,9 @@ ROUTERS = threading.Lock()   # anything that configures routers
 CFG = threading.Lock()       # read-modify-write of network.yaml
 TOKEN = os.environ.get("NETCTL_TOKEN")
 STATUS_TTL = 5               # seconds a /api/status answer is reused
+CLIENT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "client")   # the web UI
+STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml"}
 
 
 def now():
@@ -276,7 +281,28 @@ def route(method, path, body):
     return 404, {"error": f"not found: {method} {path}"}
 
 
+def static_file(path):
+    """URL path -> a file under client/, or None. Never leaves client/."""
+    rel = unquote(path).lstrip("/") or "index.html"
+    full = os.path.realpath(os.path.join(CLIENT_DIR, rel))
+    if not full.startswith(CLIENT_DIR + os.sep) or not os.path.isfile(full):
+        return None
+    if os.path.splitext(full)[1] not in STATIC_TYPES:
+        return None
+    return full
+
+
 class Handler(BaseHTTPRequestHandler):
+    def send_static(self, full):
+        with open(full, "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", STATIC_TYPES[os.path.splitext(full)[1]])
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
     def reply(self, code, data):
         body = json.dumps(data, default=str).encode()
         self.send_response(code)
@@ -314,6 +340,9 @@ class Handler(BaseHTTPRequestHandler):
             cfg = load_cfg()
             return self.reply(200, {"relays": {r: {"site_if": rc["site_if"], "site_port": rc["site_port"]}
                                                for r, rc in cfg["relays"].items()}})
+        full = static_file(urlparse(self.path).path)   # the web UI (client/)
+        if full:
+            return self.send_static(full)
         self.reply(404, {"error": "not found"})
 
     def do_DELETE(self):

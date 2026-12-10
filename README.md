@@ -17,6 +17,7 @@ measures delays to pick the fastest relay, and lets new routers join with one co
 | Measure RTT site → relay, pick the best relay per site pair, apply | `python3 netctl.py optimize` |
 | Keep optimizing every N seconds (monitoring loop) | `python3 netctl.py watch 30` |
 | Accept new routers (one-time invite codes) + JSON API for the GUI | `python3 enroll_server.py` |
+| Web UI: topology, tunnels, routes, RTT, apply/optimize, invites (`/?mock` = offline demo data) | open `http://<controller>:8080/` |
 | The whole network's state as JSON | `python3 netctl.py status --json` |
 | Join a fresh router to the network (run in its LAN) | `python3 provision.py --password PASS --token INVITE --name hEX-D` |
 
@@ -26,6 +27,8 @@ measures delays to pick the fastest relay, and lets new routers join with one co
 netctl.py          controller: status / apply / optimize / watch
 enroll_server.py   controller: HTTP :8080, enrollment of new routers + GUI API (/api/*)
 provision.py       client: provisions a fresh router from a PC in its LAN
+requirements.txt   Python dependencies (librouteros, PyYAML), install into .venv
+client/            client: web UI (Alpine.js + Pico.css, no build step), served by enroll_server.py
 network.yaml       desired state of the network (relays, sites, invites, p2p)
 lab/topology.html  interactive GNS3 topology: click a node to see its commands
 docs/
@@ -40,10 +43,12 @@ HANDOVER.md        full context for a teammate or an AI assistant picking up the
 ## Quick start (on the controller)
 
 ```
-apk add python3 py3-pip py3-yaml git
-pip install --break-system-packages librouteros
+apk add python3 py3-pip git
 git clone git@github.com:Starezax/mikrotik-netctl.git /root/netctl
 cd /root/netctl
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 python3 netctl.py status
 python3 netctl.py apply
 ```

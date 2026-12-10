@@ -1,0 +1,412 @@
+{
+    "time": "2026-11-29 15:34:34",
+    "relays": {
+        "RELAY1": {
+            "public": "172.16.100.101",
+            "reachable": true,
+            "via": "172.16.100.101",
+            "error": null,
+            "peers": [
+                {
+                    "interface": "wg0",
+                    "site": "hEX-A",
+                    "allowed": "10.101.0.11/32,10.10.1.0/24",
+                    "endpoint": "203.0.113.11",
+                    "endpoint_port": 13231,
+                    "handshake_s": 53.0,
+                    "rx": 544952,
+                    "tx": 167184
+                },
+                {
+                    "interface": "wg0",
+                    "site": "hEX-B",
+                    "allowed": "10.101.0.12/32,10.10.2.0/24",
+                    "endpoint": "203.0.113.12",
+                    "endpoint_port": 13231,
+                    "handshake_s": 53.0,
+                    "rx": 492908,
+                    "tx": 149140
+                },
+                {
+                    "interface": "wg0",
+                    "site": "hEX-C",
+                    "allowed": "10.101.0.13/32,10.10.3.0/24",
+                    "endpoint": "203.0.113.13",
+                    "endpoint_port": 13231,
+                    "handshake_s": 49.0,
+                    "rx": 499804,
+                    "tx": 161132
+                }
+            ]
+        },
+        "RELAY2": {
+            "public": "172.16.100.102",
+            "reachable": true,
+            "via": "172.16.100.102",
+            "error": null,
+            "peers": [
+                {
+                    "interface": "wg0",
+                    "site": "hEX-A",
+                    "allowed": "10.102.0.11/32,10.10.1.0/24",
+                    "endpoint": "203.0.113.11",
+                    "endpoint_port": 13232,
+                    "handshake_s": 33.0,
+                    "rx": 58872,
+                    "tx": 53640
+                },
+                {
+                    "interface": "wg0",
+                    "site": "hEX-B",
+                    "allowed": "10.102.0.12/32,10.10.2.0/24",
+                    "endpoint": "203.0.113.12",
+                    "endpoint_port": 13232,
+                    "handshake_s": 53.0,
+                    "rx": 73256,
+                    "tx": 65416
+                },
+                {
+                    "interface": "wg0",
+                    "site": "hEX-C",
+                    "allowed": "10.102.0.13/32,10.10.3.0/24",
+                    "endpoint": "203.0.113.13",
+                    "endpoint_port": 13232,
+                    "handshake_s": 49.0,
+                    "rx": 58872,
+                    "tx": 53576
+                }
+            ]
+        }
+    },
+    "sites": {
+        "hEX-A": {
+            "id": 11,
+            "lan": "10.10.1.0/24",
+            "reachable": true,
+            "via": "10.101.0.11",
+            "error": null,
+            "relays": {
+                "RELAY1": {
+                    "interface": "wg-r1",
+                    "site": null,
+                    "allowed": "10.0.0.0/8",
+                    "endpoint": "172.16.100.101",
+                    "endpoint_port": 51820,
+                    "handshake_s": 53.0,
+                    "rx": 333416,
+                    "tx": 1156464
+                },
+                "RELAY2": {
+                    "interface": "wg-r2",
+                    "site": null,
+                    "allowed": "10.0.0.0/8",
+                    "endpoint": "172.16.100.102",
+                    "endpoint_port": 51820,
+                    "handshake_s": 33.0,
+                    "rx": 133632,
+                    "tx": 185712
+                }
+            },
+            "p2p": [
+                {
+                    "interface": "wg-p2p",
+                    "site": "hEX-B",
+                    "allowed": "10.100.0.12/32,10.10.2.0/24",
+                    "endpoint": "203.0.113.12",
+                    "endpoint_port": 41501,
+                    "handshake_s": 33.0,
+                    "rx": 255276,
+                    "tx": 246488
+                },
+                {
+                    "interface": "wg-p2p",
+                    "site": "hEX-C",
+                    "allowed": "10.100.0.13/32,10.10.3.0/24",
+                    "endpoint": "203.0.113.13",
+                    "endpoint_port": 13233,
+                    "handshake_s": 28.0,
+                    "rx": 245004,
+                    "tx": 236664
+                }
+            ],
+            "routes": [
+                {
+                    "dst": "10.10.2.0/24",
+                    "to_site": "hEX-B",
+                    "gateway": "10.100.0.12",
+                    "path": "direct",
+                    "distance": 1,
+                    "active": true
+                },
+                {
+                    "dst": "10.10.2.0/24",
+                    "to_site": "hEX-B",
+                    "gateway": "10.101.0.1",
+                    "path": "RELAY1",
+                    "distance": 2,
+                    "active": false
+                },
+                {
+                    "dst": "10.10.2.0/24",
+                    "to_site": "hEX-B",
+                    "gateway": "10.102.0.1",
+                    "path": "RELAY2",
+                    "distance": 3,
+                    "active": false
+                },
+                {
+                    "dst": "10.10.3.0/24",
+                    "to_site": "hEX-C",
+                    "gateway": "10.100.0.13",
+                    "path": "direct",
+                    "distance": 1,
+                    "active": true
+                },
+                {
+                    "dst": "10.10.3.0/24",
+                    "to_site": "hEX-C",
+                    "gateway": "10.101.0.1",
+                    "path": "RELAY1",
+                    "distance": 2,
+                    "active": false
+                },
+                {
+                    "dst": "10.10.3.0/24",
+                    "to_site": "hEX-C",
+                    "gateway": "10.102.0.1",
+                    "path": "RELAY2",
+                    "distance": 3,
+                    "active": false
+                }
+            ]
+        },
+        "hEX-B": {
+            "id": 12,
+            "lan": "10.10.2.0/24",
+            "reachable": true,
+            "via": "10.101.0.12",
+            "error": null,
+            "relays": {
+                "RELAY1": {
+                    "interface": "wg-r1",
+                    "site": null,
+                    "allowed": "10.0.0.0/8",
+                    "endpoint": "172.16.100.101",
+                    "endpoint_port": 51820,
+                    "handshake_s": 53.0,
+                    "rx": 329228,
+                    "tx": 1110992
+                },
+                "RELAY2": {
+                    "interface": "wg-r2",
+                    "site": null,
+                    "allowed": "10.0.0.0/8",
+                    "endpoint": "172.16.100.102",
+                    "endpoint_port": 51820,
+                    "handshake_s": 53.0,
+                    "rx": 156052,
+                    "tx": 211404
+                }
+            },
+            "p2p": [
+                {
+                    "interface": "wg-p2p",
+                    "site": "hEX-A",
+                    "allowed": "10.100.0.11/32,10.10.1.0/24",
+                    "endpoint": "203.0.113.11",
+                    "endpoint_port": 13233,
+                    "handshake_s": 33.0,
+                    "rx": 246244,
+                    "tx": 255276
+                },
+                {
+                    "interface": "wg-p2p",
+                    "site": "hEX-C",
+                    "allowed": "10.100.0.13/32,10.10.3.0/24",
+                    "endpoint": "203.0.113.13",
+                    "endpoint_port": 40699,
+                    "handshake_s": 10006.0,
+                    "rx": 39744,
+                    "tx": 293356
+                }
+            ],
+            "routes": [
+                {
+                    "dst": "10.10.1.0/24",
+                    "to_site": "hEX-A",
+                    "gateway": "10.100.0.11",
+                    "path": "direct",
+                    "distance": 1,
+                    "active": true
+                },
+                {
+                    "dst": "10.10.1.0/24",
+                    "to_site": "hEX-A",
+                    "gateway": "10.101.0.1",
+                    "path": "RELAY1",
+                    "distance": 2,
+                    "active": false
+                },
+                {
+                    "dst": "10.10.1.0/24",
+                    "to_site": "hEX-A",
+                    "gateway": "10.102.0.1",
+                    "path": "RELAY2",
+                    "distance": 3,
+                    "active": false
+                },
+                {
+                    "dst": "10.10.3.0/24",
+                    "to_site": "hEX-C",
+                    "gateway": "10.101.0.1",
+                    "path": "RELAY1",
+                    "distance": 1,
+                    "active": true
+                },
+                {
+                    "dst": "10.10.3.0/24",
+                    "to_site": "hEX-C",
+                    "gateway": "10.102.0.1",
+                    "path": "RELAY2",
+                    "distance": 2,
+                    "active": false
+                }
+            ]
+        },
+        "hEX-C": {
+            "id": 13,
+            "lan": "10.10.3.0/24",
+            "reachable": true,
+            "via": "10.101.0.13",
+            "error": null,
+            "relays": {
+                "RELAY1": {
+                    "interface": "wg-r1",
+                    "site": null,
+                    "allowed": "10.0.0.0/8",
+                    "endpoint": "172.16.100.101",
+                    "endpoint_port": 51820,
+                    "handshake_s": 48.0,
+                    "rx": 302252,
+                    "tx": 996464
+                },
+                "RELAY2": {
+                    "interface": "wg-r2",
+                    "site": null,
+                    "allowed": "10.0.0.0/8",
+                    "endpoint": "172.16.100.102",
+                    "endpoint_port": 51820,
+                    "handshake_s": 48.0,
+                    "rx": 138084,
+                    "tx": 188204
+                }
+            },
+            "p2p": [
+                {
+                    "interface": "wg-p2p",
+                    "site": "hEX-A",
+                    "allowed": "10.100.0.11/32,10.10.1.0/24",
+                    "endpoint": "203.0.113.11",
+                    "endpoint_port": 13233,
+                    "handshake_s": 28.0,
+                    "rx": 236420,
+                    "tx": 245004
+                },
+                {
+                    "interface": "wg-p2p",
+                    "site": "hEX-B",
+                    "allowed": "10.100.0.12/32,10.10.2.0/24",
+                    "endpoint": "203.0.113.12",
+                    "endpoint_port": 13233,
+                    "handshake_s": 10005.0,
+                    "rx": 38368,
+                    "tx": 295176
+                }
+            ],
+            "routes": [
+                {
+                    "dst": "10.10.1.0/24",
+                    "to_site": "hEX-A",
+                    "gateway": "10.100.0.11",
+                    "path": "direct",
+                    "distance": 1,
+                    "active": true
+                },
+                {
+                    "dst": "10.10.1.0/24",
+                    "to_site": "hEX-A",
+                    "gateway": "10.101.0.1",
+                    "path": "RELAY1",
+                    "distance": 2,
+                    "active": false
+                },
+                {
+                    "dst": "10.10.1.0/24",
+                    "to_site": "hEX-A",
+                    "gateway": "10.102.0.1",
+                    "path": "RELAY2",
+                    "distance": 3,
+                    "active": false
+                },
+                {
+                    "dst": "10.10.2.0/24",
+                    "to_site": "hEX-B",
+                    "gateway": "10.101.0.1",
+                    "path": "RELAY1",
+                    "distance": 1,
+                    "active": true
+                },
+                {
+                    "dst": "10.10.2.0/24",
+                    "to_site": "hEX-B",
+                    "gateway": "10.102.0.1",
+                    "path": "RELAY2",
+                    "distance": 2,
+                    "active": false
+                }
+            ]
+        }
+    },
+    "pairs": [
+        {
+            "a": "hEX-A",
+            "b": "hEX-B",
+            "a_to_b": "direct",
+            "b_to_a": "direct"
+        },
+        {
+            "a": "hEX-A",
+            "b": "hEX-C",
+            "a_to_b": "direct",
+            "b_to_a": "direct"
+        },
+        {
+            "a": "hEX-B",
+            "b": "hEX-C",
+            "a_to_b": "RELAY1",
+            "b_to_a": "RELAY1"
+        }
+    ],
+    "metrics": {
+        "time": "2026-11-29 15:30:19",
+        "rtt": {
+            "hEX-A": {
+                "RELAY1": 6.6,
+                "RELAY2": 6.6
+            },
+            "hEX-B": {
+                "RELAY1": 12.7,
+                "RELAY2": 15.2
+            },
+            "hEX-C": {
+                "RELAY1": 6.1,
+                "RELAY2": 6.3
+            }
+        },
+        "choice": {
+            "hEX-A|hEX-B": "RELAY1",
+            "hEX-A|hEX-C": "RELAY1",
+            "hEX-B|hEX-C": "RELAY1"
+        }
+    }
+}

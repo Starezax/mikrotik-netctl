@@ -31,7 +31,7 @@ Plan from the course: first a simulation in **GNS3**, then real MikroTik hEX dev
 | Route optimization: relay chosen by measured RTT, hysteresis, watch loop | Done, tested | `netctl.py optimize`, `watch` |
 | Route optimization: direct P2P tunnels when NAT allows, relay fallback | Done, tested | `netctl.py` (p2p section), `network.yaml: p2p` |
 | UI: JSON API on the controller (status, jobs, invites, sites) | Done, tested on hardware | `enroll_server.py` `/api/*`, section 11 |
-| UI: the web page itself | **Not started** — next task | section 9 |
+| UI: the web page itself | Done: Alpine.js + Pico.css, no build; tested on mock data | `client/`, served at `/` by `enroll_server.py` |
 | Move to real hEX hardware (3 sites + INET hEX, relays as CHR in UTM on a Mac) | Done: enroll, P2P, fallback, failover, optimize | `docs/hardware-setup.md` (branch `hardware`) |
 
 ## 3. Architecture in one paragraph
