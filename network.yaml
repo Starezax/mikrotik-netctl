@@ -17,13 +17,13 @@ relays:
     site_if: wg-r2
     site_port: 13232
 sites:
-  hEX-A:
+  Office-A:
     id: 11
     lan: 10.10.1.0/24
-  hEX-B:
+  Office-B:
     id: 12
     lan: 10.10.2.0/24
-  hEX-C:
+  Office-C:
     id: 13
     lan: 10.10.3.0/24
 invites: []
