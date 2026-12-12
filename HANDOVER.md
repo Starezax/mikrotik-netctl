@@ -89,7 +89,7 @@ State worth knowing:
 | File | Runs on | Purpose |
 |---|---|---|
 | `netctl.py` | CONTROLLER | `status [--json]`, `apply`, `optimize`, `watch [s]`. Desired state → RouterOS via API. Idempotent; marks everything it owns with `comment=netctl`; prunes only its own items. Also a library: `collect_status()`, `apply()`, `optimize()` return dicts. |
-| `enroll_server.py` | CONTROLLER | HTTP :8080. For routers: `GET /relays`, `POST /enroll {token,name,keys}` (validates one-time invite, adds peers+routes on relays, writes the site into `network.yaml`, then retries `apply` as a job until the new router is reachable). For the GUI: `/api/*` (section 11). `--optimize-every N` replaces a separate `watch`. |
+| `enroll_server.py` | CONTROLLER | HTTP :8080. For routers: `GET /relays`, `POST /enroll {token,name,keys}` (validates one-time invite, adds peers+routes on relays, writes the site into `network.yaml`, then retries `optimize` as a job until the new router is reachable, so the new site's delays are measured and its pairs get a relay at once). For the GUI: `/api/*` (section 11). Runs `optimize` every 60 s by default (`--optimize-every N`, 0 = off), which replaces a separate `watch`. |
 | `provision.py` | a PC in the new router's LAN | Logs into the fresh router (192.168.88.1, admin), creates WireGuard interfaces (keys generated on the router), registers with the controller, applies returned config (identity, `controller` account, tunnel addresses, relay peers, LAN 10.10.N.1, API restricted). |
 | `network.yaml` | CONTROLLER | Desired state: API account, relays, sites (id + lan), one-time `invites`, `p2p` block. |
 | `metrics.json` | CONTROLLER (gitignored) | Last RTT measurements and chosen relay per site pair. |
@@ -192,7 +192,7 @@ every `/api/*` request needs `Authorization: Bearer <token>`.
 | `GET /api/invites` | `{"invites": [...]}` |
 | `POST /api/invites` | body `{"token": "INVITE-X"}` or `{}` (random) → `{"token"}`; `409` if it exists |
 | `DELETE /api/invites/TOKEN` | withdraw an unused invite |
-| `DELETE /api/sites/NAME` | remove the site from `network.yaml` and start an apply job; the router itself keeps its config |
+| `DELETE /api/sites/NAME` | remove the site from `network.yaml` and start an optimize job (delays and relays recomputed without it); the router itself keeps its config |
 
 Jobs run one at a time (one lock for everything that touches routers, enrollments included); a second
 request is queued, not refused. Results: `apply` → `{"changes": n, "p2p": {"A|B": true/false}}`;
@@ -220,4 +220,4 @@ Build the GUI against them without any routers: serve that folder with `python3 
 load the files as mocks.
 
 Don't run `netctl.py apply/optimize/watch` in a terminal while the server is up. They would bypass its
-lock. Use the API, or start the server with `--optimize-every 60`.
+lock. Use the API; the server already runs `optimize` every 60 s (job kind `optimize (auto)`).

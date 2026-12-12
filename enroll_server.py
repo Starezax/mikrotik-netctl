@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """enroll_server: the controller's HTTP service, for new routers and for the GUI.
 
-  python3 enroll_server.py [--port 8080] [--optimize-every SECONDS]
+  python3 enroll_server.py [--port 8080] [--optimize-every SECONDS]   (default 60, 0 = off)
 
 For new routers (used by provision.py):
   GET  /relays                which WireGuard interfaces a new router must create (no secrets)
@@ -18,7 +18,7 @@ For the GUI (JSON; see HANDOVER.md for the response shapes):
   GET    /api/invites         unused invite codes
   POST   /api/invites         new invite: {"token": "..."} or {} for a random one
   DELETE /api/invites/TOKEN   withdraw an invite
-  DELETE /api/sites/NAME      remove a site from network.yaml, then run apply (a job)
+  DELETE /api/sites/NAME      remove a site from network.yaml, then run optimize (a job)
 
 Everything else under GET is the web UI: static files from client/ (open http://HOST:8080/).
 
@@ -65,6 +65,7 @@ def save_cfg(cfg):
     with open(tmp, "w") as f:
         yaml.safe_dump(cfg, f, sort_keys=False)
     os.replace(tmp, CFG_PATH)   # readers never see a half-written file
+    STATUS["data"] = None       # the next /api/status reflects the change at once
 
 
 # ---------- background jobs ----------
@@ -108,6 +109,7 @@ def start_job(kind, fn, hold_lock=True):
             job["state"], job["error"] = "failed", str(e)
             log(f"ERROR: {e}")
         job["finished"] = now()
+        STATUS["data"] = None   # routes may have changed: don't serve the cached status
 
     threading.Thread(target=run, daemon=True).start()
     return job
@@ -169,14 +171,16 @@ def enroll(req):
 
 
 def finish(name, locked, log):
-    """Wait until the new router's tunnel is up, then run apply for the whole network.
+    """Wait until the new router's tunnel is up, then run optimize for the whole network:
+    measure delays including the new site, pick relays for its pairs, apply.
 
-    The lock is taken per attempt, so other enrollments are not blocked while we wait.
+    optimize fails while the new router is still unreachable, so each attempt doubles as the
+    reachability check. The lock is taken per attempt, so other enrollments are not blocked.
     """
     for attempt in range(1, 13):
         time.sleep(10)
         try:
-            result = locked(lambda: netctl.apply(load_cfg()))
+            result = locked(lambda: netctl.optimize(load_cfg()))
             log(f"[enroll] {name} is in the network")
             return result
         except Exception as e:
@@ -225,7 +229,9 @@ def remove_invite(token):
 
 
 def remove_site(name):
-    """Forget a site: the next apply removes its peers and routes from every other router.
+    """Forget a site, then run optimize: its peers and routes are removed from every other
+    router, and delays and relay choices are recomputed for the sites that remain
+    (metrics.json then no longer mentions the removed site).
 
     The site router itself keeps its configuration (reset it by hand to reuse it).
     """
@@ -235,7 +241,7 @@ def remove_site(name):
             return 404, {"error": f"no such site: {name}"}
         del cfg["sites"][name]
         save_cfg(cfg)
-    job = start_job(f"remove {name}", lambda: netctl.apply(load_cfg()))
+    job = start_job(f"remove {name}", lambda: netctl.optimize(load_cfg()))
     return 202, job_summary(job)
 
 
@@ -246,10 +252,12 @@ def run_command(kind):
 
 
 def periodic_optimize(every):
+    """Re-measure delays and re-apply every `every` seconds: follows changing delays,
+    refreshes P2P endpoints after IP changes and repairs manual drift."""
     while True:
         time.sleep(every)
-        if not busy({"apply", "optimize"}):
-            start_job("optimize", lambda: netctl.optimize(load_cfg()))
+        if load_cfg()["sites"] and not busy({"apply", "optimize", "optimize (auto)"}):
+            start_job("optimize (auto)", lambda: netctl.optimize(load_cfg()))
 
 
 def route(method, path, body):
@@ -261,7 +269,7 @@ def route(method, path, body):
         if parts == ["network"]:
             return 200, public_network()
         if parts == ["metrics"]:
-            return 200, netctl.load_metrics()
+            return 200, netctl.current_metrics(load_cfg())
         if parts == ["invites"]:
             return 200, {"invites": load_cfg()["invites"]}
         if parts == ["jobs"]:
@@ -365,10 +373,11 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="netctl controller: enrollment and GUI API")
     ap.add_argument("--port", type=int, default=8080)
-    ap.add_argument("--optimize-every", type=int, default=0, metavar="SECONDS",
-                    help="run optimize periodically (0 = off), instead of a separate `netctl.py watch`")
+    ap.add_argument("--optimize-every", type=int, default=60, metavar="SECONDS",
+                    help="run optimize periodically (default 60 s, 0 = off); replaces `netctl.py watch`")
     a = ap.parse_args()
     if a.optimize_every:
         threading.Thread(target=periodic_optimize, args=(a.optimize_every,), daemon=True).start()
-    print(f"controller listening on :{a.port}" + (" (API token required)" if TOKEN else ""))
+    print(f"controller listening on :{a.port}" + (" (API token required)" if TOKEN else "")
+          + (f", optimize every {a.optimize_every} s" if a.optimize_every else ", periodic optimize off"))
     ThreadingHTTPServer(("0.0.0.0", a.port), Handler).serve_forever()

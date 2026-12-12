@@ -58,17 +58,23 @@ document.addEventListener("alpine:init", () => Alpine.data("netctl", () => ({
     const x = (i, n) => 800 * (i + 1) / (n + 1), Y1 = 50, Y2 = 200;
     const sx = Object.fromEntries(sites.map((s, i) => [s, x(i, sites.length)]));
     let out = "";
+    // tunnel lines: up / down, or unknown when the site itself can't be reached (no data)
     sites.forEach(s => relays.forEach((r, i) => {
-      out += `<line x1="${sx[s]}" y1="${Y2}" x2="${x(i, relays.length)}" y2="${Y1}"
-        class="${this.up(this.status.sites[s].relays?.[r]) ? "up" : "down"}"/>`;
+      const st = this.status.sites[s];
+      const cls = !st.reachable ? "t-unknown" : this.up(st.relays?.[r]) ? "t-up" : "t-down";
+      out += `<line x1="${sx[s]}" y1="${Y2}" x2="${x(i, relays.length)}" y2="${Y1}" class="${cls}"/>`;
     }));
+    // pair arcs: the path one side reports (the other side may be unreachable)
     this.status.pairs.forEach(p => {
-      const a = sx[p.a], b = sx[p.b], d = 40 + Math.abs(b - a) / 4, path = p.a_to_b || "none";
-      out += `<path d="M${a},${Y2} Q${(a + b) / 2},${Y2 + 2 * d} ${b},${Y2}" class="pair ${path === "direct" ? "direct" : "relay"}"/>
-        <text x="${(a + b) / 2}" y="${Y2 + d + 14}">${esc(path)}</text>`;
+      const a = sx[p.a], b = sx[p.b], d = 40 + Math.abs(b - a) / 4, path = p.a_to_b ?? p.b_to_a;
+      const cls = path === "direct" ? "p-direct" : path ? "p-relay" : "p-unknown";
+      out += `<path d="M${a},${Y2} Q${(a + b) / 2},${Y2 + 2 * d} ${b},${Y2}" class="pair ${cls}"/>
+        <text class="label" x="${(a + b) / 2}" y="${Y2 + d + 4}">${esc(path ?? "unknown")}</text>`;
     });
+    // only sites are clickable; relays have no detail panel
     const node = (name, cx, cy, ok, cls) => `<g class="node ${cls} ${ok ? "" : "off"} ${name === this.site ? "sel" : ""}"
-      data-site="${esc(name)}"><circle cx="${cx}" cy="${cy}" r="24"/><text x="${cx}" y="${cy + 4}">${esc(name)}</text></g>`;
+      ${cls === "site" ? `data-site="${esc(name)}"` : ""}><circle cx="${cx}" cy="${cy}" r="24"/>
+      <text x="${cx}" y="${cy + 4}">${esc(name)}</text></g>`;
     relays.forEach((r, i) => out += node(r, x(i, relays.length), Y1, this.status.relays[r].reachable, "relay"));
     sites.forEach(s => out += node(s, sx[s], Y2, this.status.sites[s].reachable, "site"));
     return `<svg viewBox="0 0 800 360">${out}</svg>`;
