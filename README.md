@@ -36,6 +36,8 @@ docs/
   hardware-setup.md  the same on real devices: 4 × hEX S + a MacBook (branch `hardware`)
   architecture.md    how it works: tunnels, management path, provisioning, optimization, P2P
   demo.md            defense demo script with expected outputs and report screenshots
+  defense-brief.md   context for the final presentation: why it is needed, what we built, how it works
+  survival-tests.md  failure scenarios measured on the hardware
   troubleshooting.md problems we hit and how they were fixed
 HANDOVER.md        full context for a teammate or an AI assistant picking up the project
 ```
