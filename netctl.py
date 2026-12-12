@@ -86,6 +86,8 @@ def ensure(api, path, match, want, log):
         return
     item = found[0]
     diff = {k: v for k, v in full.items() if norm(item.get(k)) != norm(v)}
+    if norm(item.get("disabled")) in ("true", "yes"):   # disabled by hand: RouterOS reports
+        diff["disabled"] = False                         # the field only when it is true
     if diff:
         p.update(**{".id": item[".id"], **diff})
         CHANGES += 1
@@ -462,6 +464,16 @@ def watch(cfg, every=60):
         time.sleep(every)
 
 
+def current_metrics(cfg):
+    """metrics.json without sites that are no longer in network.yaml (it is only
+    rewritten by optimize, so removed sites would otherwise linger there)."""
+    m = load_metrics()
+    sites = set(cfg["sites"])
+    m["rtt"] = {s: row for s, row in (m.get("rtt") or {}).items() if s in sites}
+    m["choice"] = {p: r for p, r in (m.get("choice") or {}).items() if set(p.split("|")) <= sites}
+    return m
+
+
 def collect_status(cfg):
     """Live state of the whole network as plain data: what `status` prints, for the GUI.
 
@@ -490,7 +502,7 @@ def collect_status(cfg):
         return next((r for r, rc in relays.items() if gateway == f'{rc["net"]}.1'), "other")
 
     out = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "relays": {}, "sites": {}, "pairs": [],
-           "metrics": load_metrics()}
+           "metrics": current_metrics(cfg)}
     for r, rc in relays.items():
         e = out["relays"][r] = {"public": rc["public"], "reachable": r in conns,
                                 "via": via.get(r), "error": errors.get(r), "peers": []}
