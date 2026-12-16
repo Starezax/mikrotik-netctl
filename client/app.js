@@ -1,4 +1,4 @@
-// netctl web UI: one Alpine component over the controller's /api (see HANDOVER.md §11).
+// netctl web UI: one Alpine component over the controller's /api.
 // Open /?mock to use the saved responses in client/mock/ instead of live routers.
 const MOCK = location.search.includes("mock");
 const MOCK_FILES = { status: "status", jobs: "jobs", "jobs/1": "job-optimize" };

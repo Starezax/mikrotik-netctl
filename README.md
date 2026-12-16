@@ -31,15 +31,6 @@ requirements.txt   Python dependencies (librouteros, PyYAML), install into .venv
 client/            client: web UI (Alpine.js + Pico.css, no build step), served by enroll_server.py
 network.yaml       desired state of the network (relays, sites, invites, p2p)
 lab/topology.html  interactive GNS3 topology: click a node to see its commands
-docs/
-  lab-setup.md       rebuild the GNS3 lab from scratch, every command in order
-  hardware-setup.md  the same on real devices: 4 × hEX S + a MacBook (branch `hardware`)
-  architecture.md    how it works: tunnels, management path, provisioning, optimization, P2P
-  demo.md            defense demo script with expected outputs and report screenshots
-  defense-brief.md   context for the final presentation: why it is needed, what we built, how it works
-  survival-tests.md  failure scenarios measured on the hardware
-  troubleshooting.md problems we hit and how they were fixed
-HANDOVER.md        full context for a teammate or an AI assistant picking up the project
 ```
 
 ## Quick start (on the controller)
@@ -56,7 +47,7 @@ python3 netctl.py apply
 ```
 
 Requirements: the controller must reach the relays' API and, through the relays, the sites' tunnel
-addresses. See `docs/lab-setup.md`, steps 8–10.
+addresses.
 
 ## Topology (GNS3)
 

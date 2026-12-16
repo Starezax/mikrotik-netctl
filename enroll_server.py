@@ -7,7 +7,7 @@ For new routers (used by provision.py):
   GET  /relays                which WireGuard interfaces a new router must create (no secrets)
   POST /enroll                register a router: {"token", "name", "keys": {relay: public_key}}
 
-For the GUI (JSON; see HANDOVER.md for the response shapes):
+For the GUI (JSON; sample responses are in lab/api-samples/):
   GET    /api/status          live state of every router (cached for a few seconds)
   GET    /api/network         network.yaml (the API password hidden)
   GET    /api/metrics         last measured delays and chosen relays
